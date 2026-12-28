@@ -142,6 +142,9 @@ private fun DesktopLauncher() {
                         status = "Checking Java runtime…"
                         val resolved = withContext(Dispatchers.IO) { api.installer.resolve(selectedVersion, manifest) }
                         val required = RuntimeSelector.requiredMajorFor(resolved.meta.javaMajor)
+                        DesktopRuntimeProvisioner(api.dirs, api.platform, api.http, api.downloads, api.runtimes).ensure(required) { msg ->
+                            status = msg
+                        }
                         val runtimeChoice = api.runtimes.list().let {
                             RuntimeSelector.select(required, resolved.meta.usesLwjgl3, it, api.platform)
                         }
