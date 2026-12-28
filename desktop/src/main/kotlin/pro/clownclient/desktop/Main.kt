@@ -11,15 +11,34 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.withContext
+import pro.cslauncher.core.account.AccountRepository
+import pro.cslauncher.core.account.InMemorySecretStore
+import pro.cslauncher.core.component.ComponentManager
+import pro.cslauncher.core.download.DownloadManager
+import pro.cslauncher.core.install.Installer
+import pro.cslauncher.core.install.LauncherDirs
 import pro.cslauncher.core.launch.DesktopGameProcess
-import pro.cslauncher.core.launch.LaunchPlan
+import pro.cslauncher.core.launch.LaunchInput
+import pro.cslauncher.core.launch.LaunchPlanner
 import pro.cslauncher.core.launch.LaunchStateMachine
-import java.io.File
-import javax.swing.JFileChooser
-import javax.swing.UIManager
+import pro.cslauncher.core.meta.VersionManifest
+import pro.cslauncher.core.meta.VersionManifestRepository
+import pro.cslauncher.core.net.UrlConnectionTransport
+import pro.cslauncher.core.platform.PlatformInfo
+import pro.cslauncher.core.profile.Profile
+import pro.cslauncher.core.profile.ProfileStore
+import pro.cslauncher.core.renderer.ContextKind
+import pro.cslauncher.core.renderer.RendererConfig
+import pro.cslauncher.core.runtime.RuntimeManager
+import pro.cslauncher.core.runtime.RuntimeSelector
+import pro.cslauncher.core.util.CsLog
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 private val Navy = Color(0xFF080D18)
 private val Panel = Color(0xFF111B2D)
@@ -31,73 +50,153 @@ fun main() = application {
     }
 }
 
+private data class DesktopServices(
+    val dirs: LauncherDirs,
+    val http: UrlConnectionTransport,
+    val downloads: DownloadManager,
+    val manifestRepo: VersionManifestRepository,
+    val installer: Installer,
+    val runtimes: RuntimeManager,
+    val profiles: ProfileStore,
+    val accounts: AccountRepository,
+    val platform: PlatformInfo,
+)
+
+private fun services(): DesktopServices {
+    val home = Path.of(System.getProperty("user.home"))
+    val dirs = LauncherDirs(home.resolve(".local/share/clownclient"))
+    dirs.createBase()
+    val http = UrlConnectionTransport(userAgent = "ClownClient-Linux/1.0")
+    val downloads = DownloadManager(http)
+    val platform = PlatformInfo.host()
+    val runtimeHomes = listOf(Path.of(System.getProperty("java.home")))
+    return DesktopServices(
+        dirs, http, downloads,
+        VersionManifestRepository(http, dirs.cache.resolve("version_manifest_v2.json")),
+        Installer(dirs, http, downloads, platform),
+        RuntimeManager(dirs, platform, runtimeHomes),
+        ProfileStore(dirs.config.resolve("profiles.json"), dirs),
+        AccountRepository(dirs.config.resolve("accounts.json"), InMemorySecretStore()),
+        platform
+    )
+}
+
 @Composable
 private fun DesktopLauncher() {
     val scope = rememberCoroutineScope()
-    var planFile by remember { mutableStateOf<File?>(null) }
-    var accessToken by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Ready — select a prepared launch-plan.json") }
+    val api = remember { services() }
+    var manifest by remember { mutableStateOf<VersionManifest?>(null) }
+    var selectedVersion by remember { mutableStateOf("") }
+    var offlineName by remember { mutableStateOf("Player") }
+    var status by remember { mutableStateOf("Loading Minecraft version list…") }
+    var busy by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var log by remember { mutableStateOf("") }
     var gameProcess by remember { mutableStateOf<DesktopGameProcess?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().background(Navy).padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LaunchedEffect(Unit) {
+        runCatching { withContext(Dispatchers.IO) { api.manifestRepo.load() } }
+            .onSuccess {
+                manifest = it
+                selectedVersion = it.latestRelease ?: it.versions.firstOrNull()?.id.orEmpty()
+                status = "Ready"
+            }
+            .onFailure { status = "Could not load version list: ${it.message}" }
+    }
+
+    fun append(line: String) {
+        log = (log + line + "\n").takeLast(40000)
+    }
+
+    Column(Modifier.fillMaxSize().background(Navy).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("CLOWNCLIENT", color = Color.White, style = MaterialTheme.typography.h4)
         Text("LINUX DESKTOP", color = Blue, style = MaterialTheme.typography.subtitle1)
         Divider(color = Blue.copy(alpha = .5f))
-        Text("Game launch", color = Color.White, style = MaterialTheme.typography.h6)
-        Text(planFile?.absolutePath ?: "No launch plan selected", color = Color.LightGray)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-                val chooser = JFileChooser()
-                chooser.dialogTitle = "Select ClownClient launch-plan.json"
-                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                    planFile = chooser.selectedFile
-                    status = "Launch plan selected"
-                }
-            }, colors = ButtonDefaults.buttonColors(backgroundColor = Blue)) {
-                Text("Select launch plan", color = Color.White)
+        Text("Play Minecraft Java Edition", color = Color.White, style = MaterialTheme.typography.h6)
+        Text("Version", color = Color.LightGray)
+        Box {
+            OutlinedButton(onClick = { menuOpen = true }, enabled = !busy && manifest != null) {
+                Text(selectedVersion.ifBlank { "Loading versions…" }, color = Color.White)
             }
-            OutlinedButton(onClick = { planFile = null; status = "Launch plan cleared" }) { Text("Clear") }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                manifest?.versions?.filter { it.type == pro.cslauncher.core.meta.VersionType.RELEASE }?.take(80)?.forEach { v ->
+                    DropdownMenuItem(onClick = { selectedVersion = v.id; menuOpen = false }) { Text(v.id) }
+                }
+            }
         }
-        Text("Access token (only needed for online launch plans)", color = Color.LightGray)
-        OutlinedTextField(value = accessToken, onValueChange = { accessToken = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, placeholder = { Text("Microsoft access token") })
+        Text("Player name (offline account)", color = Color.LightGray)
+        OutlinedTextField(value = offlineName, onValueChange = { offlineName = it }, enabled = !busy && !running,
+            singleLine = true, placeholder = { Text("3–16 letters, numbers or underscore") })
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(enabled = !running && planFile != null, onClick = {
-                val selected = planFile ?: return@Button
+            Button(enabled = !busy && !running && selectedVersion.isNotBlank(), onClick = {
                 scope.launch {
+                    busy = true
+                    log = ""
                     try {
-                        val plan = Json { ignoreUnknownKeys = true }.decodeFromString<LaunchPlan>(selected.readText())
-                        val process = DesktopGameProcess(plan, accessToken, LaunchStateMachine())
+                        status = "Preparing launcher folders…"
+                        withContext(Dispatchers.IO) { api.dirs.createBase() }
+                        status = "Installing Minecraft $selectedVersion (libraries, assets and client)…"
+                        val report = withContext(Dispatchers.IO) { api.installer.install(selectedVersion, manifest) }
+                        append("Install complete: $report")
+                        status = "Checking Java runtime…"
+                        val resolved = withContext(Dispatchers.IO) { api.installer.resolve(selectedVersion, manifest) }
+                        val required = RuntimeSelector.requiredMajorFor(resolved.meta.javaMajor)
+                        val runtimeChoice = api.runtimes.list().let {
+                            RuntimeSelector.select(required, resolved.meta.usesLwjgl3, it, api.platform)
+                        }
+                        val runtime = runtimeChoice.runtime ?: error(
+                            "${runtimeChoice.reason}. Install a matching Java runtime and retry."
+                        )
+                        if (!pro.cslauncher.core.account.OfflineIdentity.validName(offlineName))
+                            error("Offline player name must be 3–16 letters, numbers or underscore.")
+                        val account = api.accounts.addOffline(offlineName)
+                        val session = api.accounts.session(account, "0")
+                        val profile = Profile(name = "ClownClient", versionId = selectedVersion, memoryMb = 2048)
+                        api.profiles.upsert(profile)
+                        val gameDir = profile.gameDir(api.dirs)
+                        Files.createDirectories(gameDir)
+                        val sessionDir = api.dirs.sessions.resolve(
+                            LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + profile.id.take(8)
+                        )
+                        Files.createDirectories(sessionDir.resolve("tmp"))
+                        val renderer = RendererConfig("system-gl", ContextKind.DESKTOP_GL, null, null, null, emptyMap(), emptyMap())
+                        val plan = LaunchPlanner(api.dirs, api.platform).plan(
+                            LaunchInput(profile, resolved, runtime, session, renderer, 2048, 1280, 720, sessionDir)
+                        )
+                        val process = DesktopGameProcess(plan, session.accessToken, LaunchStateMachine())
                         gameProcess = process
                         running = true
-                        status = "Starting Minecraft " + plan.versionId + "…"
-                        log = ""
-                        process.run(onLine = { line -> log = (log + line + "\n").takeLast(24000) })
-                        status = "Game process exited"
+                        status = "Launching Minecraft $selectedVersion with Java ${runtime.major}…"
+                        val result = process.run(onLine = { line -> append(line) })
+                        status = "Minecraft exited (code ${result.exitCode ?: "unknown"}). Log: ${result.logFile}"
+                        append("Session finished in ${result.durationMs / 1000}s")
                     } catch (e: Exception) {
-                        status = "Launch failed: " + e.message
+                        status = "Error: ${e.message ?: e.javaClass.simpleName}"
+                        append(status)
                     } finally {
                         running = false
+                        busy = false
                         gameProcess = null
                     }
                 }
             }, colors = ButtonDefaults.buttonColors(backgroundColor = Blue)) {
-                Text("LAUNCH GAME", color = Color.White)
+                Text(if (busy) "PLEASE WAIT…" else "INSTALL & PLAY", color = Color.White)
             }
-            OutlinedButton(enabled = running, onClick = { gameProcess?.stop(); status = "Stopping game…" }) { Text("Stop") }
+            OutlinedButton(enabled = running, onClick = {
+                gameProcess?.stop()
+                status = "Stopping Minecraft…"
+            }) { Text("Stop") }
         }
         Surface(color = Panel, modifier = Modifier.fillMaxWidth()) {
             Text(status, color = Color.White, modifier = Modifier.padding(14.dp))
         }
         Text("Game output", color = Color.White, style = MaterialTheme.typography.h6)
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF05080E)).padding(12.dp)) {
-            Text(log.ifBlank { "Minecraft output will appear here." }, color = Color(0xFFB8C7DA),
+            Text(log.ifBlank { "Launcher and Minecraft output will appear here." }, color = Color(0xFFB8C7DA),
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()))
         }
-        Text("ClownClient Linux desktop preview • Java 17+ required • Prepared launch plan required",
+        Text("Game files: ~/.local/share/clownclient • Requires a compatible Java runtime and desktop OpenGL",
             color = Color.Gray, style = MaterialTheme.typography.caption)
     }
 }
