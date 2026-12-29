@@ -88,6 +88,9 @@ private fun DesktopLauncher() {
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
     var selectedVersion by remember { mutableStateOf("") }
     var offlineName by remember { mutableStateOf("Player") }
+    var memoryText by remember { mutableStateOf("2048") }
+    var widthText by remember { mutableStateOf("1280") }
+    var heightText by remember { mutableStateOf("720") }
     var status by remember { mutableStateOf("Loading Minecraft version list…") }
     var busy by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
@@ -128,6 +131,16 @@ private fun DesktopLauncher() {
         Text("Player name (offline account)", color = Color.LightGray)
         OutlinedTextField(value = offlineName, onValueChange = { offlineName = it }, enabled = !busy && !running,
             singleLine = true, placeholder = { Text("3–16 letters, numbers or underscore") })
+        Text("Memory (MB)", color = Color.LightGray)
+        OutlinedTextField(value = memoryText, onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) memoryText = it },
+            enabled = !busy && !running, singleLine = true, placeholder = { Text("2048") })
+        Text("Game window (width × height)", color = Color.LightGray)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(value = widthText, onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) widthText = it },
+                enabled = !busy && !running, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("1280") })
+            OutlinedTextField(value = heightText, onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) heightText = it },
+                enabled = !busy && !running, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("720") })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(enabled = !busy && !running && selectedVersion.isNotBlank(), onClick = {
                 scope.launch {
@@ -155,7 +168,13 @@ private fun DesktopLauncher() {
                             error("Offline player name must be 3–16 letters, numbers or underscore.")
                         val account = api.accounts.addOffline(offlineName)
                         val session = api.accounts.session(account, "0")
-                        val profile = Profile(name = "ClownClient", versionId = selectedVersion, memoryMb = 2048)
+                        val memoryMb = memoryText.toIntOrNull()?.takeIf { it in 512..65536 }
+                            ?: error("Memory must be between 512 and 65536 MB.")
+                        val windowWidth = widthText.toIntOrNull()?.takeIf { it in 640..7680 }
+                            ?: error("Window width must be between 640 and 7680 pixels.")
+                        val windowHeight = heightText.toIntOrNull()?.takeIf { it in 480..4320 }
+                            ?: error("Window height must be between 480 and 4320 pixels.")
+                        val profile = Profile(name = "ClownClient", versionId = selectedVersion, memoryMb = memoryMb)
                         api.profiles.upsert(profile)
                         val gameDir = profile.gameDir(api.dirs)
                         Files.createDirectories(gameDir)
@@ -165,13 +184,13 @@ private fun DesktopLauncher() {
                         Files.createDirectories(sessionDir.resolve("tmp"))
                         val renderer = RendererConfig("system-gl", ContextKind.DESKTOP_GL, null, null, null, emptyMap(), emptyMap())
                         val plan = LaunchPlanner(api.dirs, api.platform).plan(
-                            LaunchInput(profile, resolved, runtime, session, renderer, 2048, 1280, 720, sessionDir)
+                            LaunchInput(profile, resolved, runtime, session, renderer, memoryMb, windowWidth, windowHeight, sessionDir)
                         )
                         val process = DesktopGameProcess(plan, session.accessToken, LaunchStateMachine())
                         gameProcess = process
                         running = true
                         status = "Launching Minecraft $selectedVersion with Java ${runtime.major}…"
-                        val result = process.run(onLine = { line -> append(line) })
+                        val result = withContext(Dispatchers.IO) { process.run(onLine = { line -> append(line) }) }
                         status = "Minecraft exited (code ${result.exitCode ?: "unknown"}). Log: ${result.logFile}"
                         append("Session finished in ${result.durationMs / 1000}s")
                     } catch (e: Exception) {
