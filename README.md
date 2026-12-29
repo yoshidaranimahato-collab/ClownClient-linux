@@ -1,81 +1,71 @@
 <div align="center">
-  <img src="docs/assets/clownclient-readme-banner.svg" alt="ClownClient — Minecraft Java on Android" width="100%">
-  <br>
-  <strong>A Minecraft: Java Edition launcher made for Android.</strong>
+  <h1>ClownClient Linux</h1>
+  <strong>Minecraft: Java Edition launcher for Linux desktop</strong>
   <br><br>
-  <a href="#features">Features</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#building-from-source">Build from source</a> ·
-  <a href="#credits--licence">Credits & licence</a>
-  <br><br>
-  <a href="https://clownclient.dpdns.org/">Website</a> ·
-  <a href="https://discord.gg/w7TVxxHhfX">Discord</a> ·
-  <a href="https://github.com/revengopb/ClownClient-v1/releases/latest">Latest release</a>
+  <a href="https://github.com/yoshidaranimahato-collab/ClownClient-linux/actions/workflows/linux.yml">Linux build status</a> ·
+  <a href="https://discord.gg/w7TVxxHhfX">Discord</a>
 </div>
 
 ---
 
-**ClownClient V1** brings Minecraft: Java Edition to Android with a touch-friendly launcher, configurable game profiles and mobile-focused controls.
+ClownClient Linux is a desktop launcher frontend for the shared ClownClient launcher core. It installs vanilla Minecraft Java Edition, provisions a compatible Java runtime, and starts the game using the Linux desktop OpenGL path.
 
-> **Platform:** Android · **Application ID:** `pro.clownclient.x` · **Release channel:** V1
+## Current Linux features
 
-## Features
+- Minecraft release version list loaded from the official version manifest.
+- Vanilla client, libraries and assets installation.
+- Automatic Linux JRE provisioning from Eclipse Adoptium, with SHA-256 verification.
+- Offline player profiles.
+- Configurable memory allocation and game window dimensions.
+- Install and Play, stop process, and live launcher/game output.
+- Linux Debian package (.deb) and AppImage packaging through GitHub Actions.
+- Launcher data stored under `~/.local/share/clownclient`.
 
-- **Minecraft Java on Android** — create and manage separate game instances and choose the Minecraft version and loader that fits your setup.
-- **Mod-loader support** — launcher workflows cover common options such as Fabric, Forge and NeoForge; availability depends on the selected Minecraft version.
-- **Mods and resource packs** — manage game content and configure your Minecraft setup.
-- **Touch controls** — use the on-screen controls, virtual keyboard and mouse, or connect supported external input devices.
-- **Performance settings** — adjust memory and graphics-related options to suit your device.
-- **Skins and customization** — personalize supported launcher and in-game appearance features.
-- **Discord presence** — optional Rich Presence integration where supported.
+## Download
 
-Compatibility and performance depend on the Android device, Minecraft version, Java runtime, renderer and installed mods. Not every loader or mod works with every game version.
+Open the [latest successful Linux workflow run](https://github.com/yoshidaranimahato-collab/ClownClient-linux/actions/runs/52313052734), sign in to GitHub, and download the **ClownClient-Linux-Desktop** artifact. Extract the ZIP to get the generated Linux packages. Workflow artifacts expire after the retention period shown by GitHub.
 
-## Getting started
+To build the latest source, open the [Actions workflow](https://github.com/yoshidaranimahato-collab/ClownClient-linux/actions/workflows/linux.yml) and run **ClownClient Linux Desktop**.
 
-1. Open the [latest ClownClient release](https://github.com/revengopb/ClownClient-v1/releases/latest).
-2. Download the APK asset from the release.
-3. Install ClownClient on your Android device. Android may ask you to allow installation from your browser or file manager.
-4. Open ClownClient, configure your account and create a game instance.
-5. Select a Minecraft version and supported loader, install the required game files, then launch.
+## Install
 
-**Updates:** ClownClient can check for published releases and download an update. Android still requires the user to approve installation of an updated APK; a regular app cannot silently replace itself.
+For the Debian package:
 
-Back up important worlds before changing launchers, game versions or mod configurations. Minecraft account ownership and server authentication requirements are separate from ClownClient.
+```bash
+sudo apt install ./ClownClient_1.0.0-1_amd64.deb
+```
 
-## Building from source
+For AppImage:
 
-The Android project is built with [GitHub Actions](.github/workflows/android.yml). Open the repository's **Actions** tab to view build progress and downloadable artifacts.
+```bash
+chmod +x ./ClownClient-1.0.0-x86_64.AppImage
+./ClownClient-1.0.0-x86_64.AppImage
+```
 
-A clean checkout may need the project's configured Android SDK, NDK and build payloads. Release builds also require the repository's private signing configuration. Keep signing keys and passwords private; never commit them to the repository.
+The exact generated filenames may vary by build. If your Linux desktop blocks AppImage execution, check your distribution's FUSE/AppImage requirements.
 
-## Project layout
+## Important scope and limitations
 
-| Directory | Purpose |
-| --- | --- |
-| `app/` | Android application, launcher interface and platform integration |
-| `core/` | Launcher core and game-instance logic |
-| `hostagent/` | World-hosting support components |
-| `relay-server/` | Relay server source |
-| `tools/` | Build and project utilities |
-| `docs/` | Project documentation and README artwork |
+- This Linux desktop frontend currently supports **vanilla Minecraft and offline accounts**.
+- Microsoft account sign-in is not wired into this desktop UI yet. Offline mode does not authenticate to online-mode servers.
+- Fabric, Forge, NeoForge, modpack import, resource-pack management and skin management are not yet exposed in the Linux UI.
+- The launcher has been compiled and packaged in GitHub Actions. It still needs real-world testing on different Linux distributions, GPUs and desktop environments.
+- Minecraft versions and mods have their own Java, native-library and graphics compatibility requirements.
 
-## Notes
+Do not use an offline account to bypass Microsoft authentication or Minecraft ownership checks. Use a legitimate account for online-mode servers.
 
-- Minecraft versions, mod loaders, renderers and individual mods have different compatibility requirements.
-- Some features require an internet connection or additional downloads.
-- Successful CI builds do not replace testing on a real Android device.
-- ClownClient is an independent community project and is not an official Minecraft product.
+## Development
 
-## Credits & licence
+The desktop module is `desktop/`; shared launcher logic is in `core/`.
 
-ClownClient is based on open-source launcher components, including work from the PojavLauncher and Amethyst communities. Their respective licences and attribution requirements continue to apply. See the repository's [licence](LICENSE), notices and third-party dependency documentation for details.
+Build locally with JDK 17:
 
-Minecraft is a trademark of Mojang Studios. ClownClient is not affiliated with or endorsed by Mojang or Microsoft.
+```bash
+./gradlew :desktop:compileKotlin :desktop:packageDeb :desktop:packageAppImage
+```
 
----
+CI runs on Ubuntu 24.04 and uploads both package formats as a workflow artifact.
 
-<div align="center">
-  <strong>ClownClient</strong><br>
-  <sub>MINECRAFT JAVA • ANDROID</sub>
-</div>
+## Credits and trademarks
+
+ClownClient is an independent community project. Minecraft is a trademark of Mojang Studios; ClownClient is not affiliated with or endorsed by Mojang or Microsoft. See [LICENSE](LICENSE) and third-party notices for licensing information.
