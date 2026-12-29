@@ -79,6 +79,34 @@ internal fun DesktopContentPanel(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    runCatching { profileStore.duplicate(profile!!.id, profile.name + " Copy") }
+                        .onSuccess { refresh(); status = "Instance duplicated." }
+                        .onFailure { status = "Duplicate failed: ${it.message}" }
+                }) { Text("DUPLICATE") }
+                OutlinedButton(onClick = {
+                    val chooser = JFileChooser().apply { dialogTitle = "Export instance profile"; selectedFile = java.io.File("${profile?.name ?: "profile"}.json") }
+                    if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        runCatching { Files.writeString(chooser.selectedFile.toPath(), profileStore.export(profile!!.id)) }
+                            .onSuccess { status = "Profile exported." }
+                            .onFailure { status = "Export failed: ${it.message}" }
+                    }
+                }) { Text("EXPORT") }
+                OutlinedButton(onClick = {
+                    val chooser = JFileChooser().apply { dialogTitle = "Import instance profile"; fileFilter = FileNameExtensionFilter("JSON profile", "json") }
+                    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        runCatching { profileStore.import(Files.readString(chooser.selectedFile.toPath())) }
+                            .onSuccess { refresh(); status = "Profile imported." }
+                            .onFailure { status = "Import failed: ${it.message}" }
+                    }
+                }) { Text("IMPORT PROFILE") }
+                OutlinedButton(onClick = {
+                    runCatching { profileStore.delete(profile!!.id, false) }
+                        .onSuccess { refresh(); status = "Instance removed. Its game files were kept." }
+                        .onFailure { status = "Delete failed: ${it.message}" }
+                }) { Text("REMOVE") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     val chooser = JFileChooser().apply { dialogTitle = "Import a mod, resource pack or shader"; isMultiSelectionEnabled = false }
                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
@@ -119,7 +147,26 @@ internal fun DesktopContentPanel(
             Text("Resource packs & shaders", color = Color.White)
             if (installedPacks.isEmpty()) Text("No resource packs or shaders installed.", color = Color.LightGray)
             installedPacks.take(30).forEach { pack ->
-                Text("${pack.name}  •  ${if (pack.valid) "Ready" else pack.problem ?: "Invalid"}", color = Color.LightGray)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("${pack.name}  •  ${if (pack.valid) "Ready" else pack.problem ?: "Invalid"}", color = Color.LightGray, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        runCatching {
+                            val dir = gameDir!!
+                            if (pack.path.parent.fileName.toString() == "resourcepacks") {
+                                val manager = ResourcePackManager(dir)
+                                val name = pack.path.fileName.toString()
+                                val enabled = manager.enabled()
+                                manager.setEnabledOrder(if (name in enabled) enabled - name else enabled + name)
+                            } else {
+                                val manager = ShaderPackManager(dir)
+                                val loader = manager.detectLoader(ModManager(dir).list())
+                                val name = pack.path.fileName.toString()
+                                manager.setActive(loader, if (manager.active(loader) == name) null else name)
+                            }
+                        }.onSuccess { status = "Updated ${pack.name}." }
+                          .onFailure { status = "Could not update pack: ${it.message}" }
+                    }) { Text("TOGGLE", color = ContentBlue) }
+                }
             }
             Divider(color = Color.DarkGray)
             Text("Modrinth catalogue", color = Color.White, style = MaterialTheme.typography.subtitle1)
