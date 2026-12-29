@@ -194,8 +194,8 @@ private fun DesktopLauncher() {
                         if (selectedLoader != LoaderType.VANILLA) {
                             val loaderRunner = JavaTaskRunner { task: JavaTask, onLine: (String) -> Unit ->
                                 val choice = RuntimeSelector.select(task.javaMajor, true, api.runtimes.list(), api.platform)
-                                val java = choice.runtime?.javaExecutable ?: error("Java ${task.javaMajor} is required for the loader installer.")
-                                val command = listOf(java.toString(), "-Xmx${task.heapMb}m", "-cp", task.classpath.joinToString(java.io.File.pathSeparator), task.mainClass) + task.args
+                                val javaExecutable = choice.runtime?.javaExecutable ?: error("Java ${task.javaMajor} is required for the loader installer.")
+                                val command = listOf(javaExecutable.toString(), "-Xmx${task.heapMb}m", "-cp", task.classpath.joinToString(java.io.File.pathSeparator), task.mainClass) + task.args
                                 val process = ProcessBuilder(command).directory(java.io.File(task.workDir)).redirectErrorStream(true).start()
                                 process.inputStream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
                                 process.waitFor()
