@@ -262,6 +262,7 @@ private fun DesktopLauncher() {
                 status = "Stopping Minecraft…"
             }) { Text("Stop") }
         }
+        DesktopContentPanel(api.dirs, api.http, api.downloads, api.profiles)
         Surface(color = Panel, modifier = Modifier.fillMaxWidth()) {
             Text(status, color = Color.White, modifier = Modifier.padding(14.dp))
         }
