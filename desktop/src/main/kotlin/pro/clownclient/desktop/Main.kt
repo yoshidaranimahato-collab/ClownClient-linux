@@ -19,6 +19,9 @@ import pro.cslauncher.core.account.InMemorySecretStore
 import pro.cslauncher.core.component.ComponentManager
 import pro.cslauncher.core.download.DownloadManager
 import pro.cslauncher.core.install.Installer
+import pro.cslauncher.core.content.LoaderInstaller
+import pro.cslauncher.core.content.JavaTask
+import pro.cslauncher.core.content.JavaTaskRunner
 import pro.cslauncher.core.install.LauncherDirs
 import pro.cslauncher.core.launch.DesktopGameProcess
 import pro.cslauncher.core.launch.LaunchInput
@@ -29,6 +32,8 @@ import pro.cslauncher.core.meta.VersionManifestRepository
 import pro.cslauncher.core.net.UrlConnectionTransport
 import pro.cslauncher.core.platform.PlatformInfo
 import pro.cslauncher.core.profile.Profile
+import pro.cslauncher.core.profile.LoaderType
+import pro.cslauncher.core.profile.LoaderSpec
 import pro.cslauncher.core.profile.ProfileStore
 import pro.cslauncher.core.renderer.ContextKind
 import pro.cslauncher.core.renderer.RendererConfig
@@ -87,6 +92,11 @@ private fun DesktopLauncher() {
     val api = remember { services() }
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
     var selectedVersion by remember { mutableStateOf("") }
+    var selectedLoader by remember { mutableStateOf(LoaderType.VANILLA) }
+    var loaderVersion by remember { mutableStateOf("") }
+    var loaderVersions by remember { mutableStateOf<List<pro.cslauncher.core.content.LoaderVersion>>(emptyList()) }
+    var loaderMenuOpen by remember { mutableStateOf(false) }
+    var loaderVersionMenuOpen by remember { mutableStateOf(false) }
     var offlineName by remember { mutableStateOf("Player") }
     var memoryText by remember { mutableStateOf("2048") }
     var widthText by remember { mutableStateOf("1280") }
@@ -108,6 +118,16 @@ private fun DesktopLauncher() {
             .onFailure { status = "Could not load version list: ${it.message}" }
     }
 
+    LaunchedEffect(selectedLoader, selectedVersion) {
+        loaderVersion = ""
+        loaderVersions = emptyList()
+        if (selectedLoader != LoaderType.VANILLA && selectedVersion.isNotBlank()) {
+            status = "Loading loader versions..."
+            runCatching { withContext(Dispatchers.IO) { LoaderInstaller(api.http, api.dirs).versions(selectedLoader, selectedVersion) } }
+                .onSuccess { loaderVersions = it; loaderVersion = it.firstOrNull()?.version.orEmpty(); status = "Ready" }
+                .onFailure { status = "Could not load loader versions: ${it.message}" }
+        }
+    }
     fun append(line: String) {
         log = (log + line + "\n").takeLast(40000)
     }
@@ -128,6 +148,22 @@ private fun DesktopLauncher() {
                 }
             }
         }
+        Text("Mod loader", color = Color.LightGray)
+        Box {
+            OutlinedButton(onClick = { loaderMenuOpen = true }, enabled = !busy) { Text(selectedLoader.name, color = Color.White) }
+            DropdownMenu(expanded = loaderMenuOpen, onDismissRequest = { loaderMenuOpen = false }) {
+                LoaderType.values().forEach { type -> DropdownMenuItem(onClick = { selectedLoader = type; loaderMenuOpen = false }) { Text(type.name) } }
+            }
+        }
+        if (selectedLoader != LoaderType.VANILLA) {
+            Text("Loader version", color = Color.LightGray)
+            Box {
+                OutlinedButton(onClick = { loaderVersionMenuOpen = true }, enabled = !busy && loaderVersions.isNotEmpty()) { Text(loaderVersion.ifBlank { "Loading..." }, color = Color.White) }
+                DropdownMenu(expanded = loaderVersionMenuOpen, onDismissRequest = { loaderVersionMenuOpen = false }) {
+                    loaderVersions.take(100).forEach { item -> DropdownMenuItem(onClick = { loaderVersion = item.version; loaderVersionMenuOpen = false }) { Text(item.version) } }
+                }
+            }
+        }
         Text("Player name (offline account)", color = Color.LightGray)
         OutlinedTextField(value = offlineName, onValueChange = { offlineName = it }, enabled = !busy && !running,
             singleLine = true, placeholder = { Text("3–16 letters, numbers or underscore") })
@@ -142,7 +178,7 @@ private fun DesktopLauncher() {
                 enabled = !busy && !running, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("720") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(enabled = !busy && !running && selectedVersion.isNotBlank(), onClick = {
+            Button(enabled = !busy && !running && selectedVersion.isNotBlank() && (selectedLoader == LoaderType.VANILLA || loaderVersion.isNotBlank()), onClick = {
                 scope.launch {
                     busy = true
                     log = ""
@@ -153,7 +189,23 @@ private fun DesktopLauncher() {
                         val report = withContext(Dispatchers.IO) { api.installer.install(selectedVersion, manifest) }
                         append("Install complete: $report")
                         status = "Checking Java runtime…"
-                        val resolved = withContext(Dispatchers.IO) { api.installer.resolve(selectedVersion, manifest) }
+                        val baseResolved = withContext(Dispatchers.IO) { api.installer.resolve(selectedVersion, manifest) }
+                        var launchVersionId = selectedVersion
+                        if (selectedLoader != LoaderType.VANILLA) {
+                            val loaderRunner = JavaTaskRunner { task: JavaTask, onLine: (String) -> Unit ->
+                                val choice = RuntimeSelector.select(task.javaMajor, true, api.runtimes.list(), api.platform)
+                                val java = choice.runtime?.javaExecutable ?: error("Java ${task.javaMajor} is required for the loader installer.")
+                                val command = listOf(java.toString(), "-Xmx${task.heapMb}m", "-cp", task.classpath.joinToString(java.io.File.pathSeparator), task.mainClass) + task.args
+                                val process = ProcessBuilder(command).directory(java.io.File(task.workDir)).redirectErrorStream(true).start()
+                                process.inputStream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
+                                process.waitFor()
+                            }
+                            val loaderInstaller = LoaderInstaller(api.http, api.dirs, loaderRunner)
+                            status = "Installing ${selectedLoader.name} $loaderVersion..."
+                            launchVersionId = withContext(Dispatchers.IO) { loaderInstaller.install(selectedLoader, selectedVersion, loaderVersion) { msg -> status = msg } }
+                            append("${selectedLoader.name} installed: $launchVersionId")
+                        }
+                        val resolved = withContext(Dispatchers.IO) { api.installer.resolve(launchVersionId, manifest) }
                         val required = RuntimeSelector.requiredMajorFor(resolved.meta.javaMajor)
                         DesktopRuntimeProvisioner(api.dirs, api.platform, api.http, api.downloads, api.runtimes).ensure(required) { msg ->
                             status = msg
@@ -174,7 +226,7 @@ private fun DesktopLauncher() {
                             ?: error("Window width must be between 640 and 7680 pixels.")
                         val windowHeight = heightText.toIntOrNull()?.takeIf { it in 480..4320 }
                             ?: error("Window height must be between 480 and 4320 pixels.")
-                        val profile = Profile(name = "ClownClient", versionId = selectedVersion, memoryMb = memoryMb)
+                        val profile = Profile(name = "ClownClient", versionId = selectedVersion, loader = if (selectedLoader == LoaderType.VANILLA) null else LoaderSpec(selectedLoader, loaderVersion), launchVersionId = launchVersionId.takeIf { it != selectedVersion }, memoryMb = memoryMb)
                         api.profiles.upsert(profile)
                         val gameDir = profile.gameDir(api.dirs)
                         Files.createDirectories(gameDir)
