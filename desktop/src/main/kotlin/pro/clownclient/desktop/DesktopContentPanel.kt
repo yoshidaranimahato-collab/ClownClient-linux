@@ -31,6 +31,7 @@ internal fun DesktopContentPanel(
     http: HttpTransport,
     downloads: DownloadManager,
     profileStore: ProfileStore,
+    onImportModpack: (java.nio.file.Path) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var profiles by remember { mutableStateOf(profileStore.load().profiles) }
@@ -87,7 +88,7 @@ internal fun DesktopContentPanel(
                             runCatching { withContext(Dispatchers.IO) {
                                 val dir = profile!!.gameDir(dirs)
                                 when (file.fileName.toString().substringAfterLast('.', "").lowercase()) {
-                                    "mrpack" -> error("Use the Modpack import workflow; .mrpack needs its Minecraft and loader setup.")
+                                    "mrpack" -> { onImportModpack(file); return@withContext }
                                     "jar" -> ModManager(dir).import(file)
                                     "zip" -> {
                                         val name = file.fileName.toString().lowercase()
