@@ -22,6 +22,8 @@ import pro.cslauncher.core.install.Installer
 import pro.cslauncher.core.content.LoaderInstaller
 import pro.cslauncher.core.content.JavaTask
 import pro.cslauncher.core.content.JavaTaskRunner
+import pro.cslauncher.core.content.Mrpack
+import pro.cslauncher.core.content.ModpackInstaller
 import pro.cslauncher.core.install.LauncherDirs
 import pro.cslauncher.core.launch.DesktopGameProcess
 import pro.cslauncher.core.launch.LaunchInput
@@ -262,7 +264,48 @@ private fun DesktopLauncher() {
                 status = "Stopping Minecraft…"
             }) { Text("Stop") }
         }
-        DesktopContentPanel(api.dirs, api.http, api.downloads, api.profiles)
+        DesktopContentPanel(api.dirs, api.http, api.downloads, api.profiles, onImportModpack = { packPath ->
+            scope.launch {
+                busy = true
+                try {
+                    val index = withContext(Dispatchers.IO) { Mrpack.read(packPath) }
+                    val currentManifest = manifest ?: error("Minecraft version manifest is not ready.")
+                    status = "Installing modpack base Minecraft ${index.minecraftVersion}…"
+                    withContext(Dispatchers.IO) { api.installer.install(index.minecraftVersion, currentManifest) }
+                    var launchId = index.minecraftVersion
+                    if (index.loader != LoaderType.VANILLA) {
+                        val provisioner = DesktopRuntimeProvisioner(api.dirs, api.platform, api.http, api.downloads, api.runtimes)
+                        val runner = JavaTaskRunner { task: JavaTask, onLine: (String) -> Unit ->
+                            kotlinx.coroutines.runBlocking { provisioner.ensure(task.javaMajor) { msg -> status = msg } }
+                            val choice = RuntimeSelector.select(task.javaMajor, true, api.runtimes.list(), api.platform)
+                            val executable = choice.runtime?.javaExecutable ?: error("Java ${task.javaMajor} is unavailable.")
+                            val command = listOf(executable.toString(), "-Xmx${task.heapMb}m", "-cp",
+                                task.classpath.joinToString(java.io.File.pathSeparator), task.mainClass) + task.args
+                            val process = ProcessBuilder(command).directory(java.io.File(task.workDir)).redirectErrorStream(true).start()
+                            process.inputStream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
+                            process.waitFor()
+                        }
+                        status = "Installing ${index.loader.name} for modpack…"
+                        launchId = withContext(Dispatchers.IO) {
+                            LoaderInstaller(api.http, api.dirs, runner).install(index.loader, index.minecraftVersion, index.loaderVersion!!)
+                        }
+                    }
+                    val profile = Profile(name = index.name, versionId = index.minecraftVersion,
+                        loader = index.loader.takeIf { it != LoaderType.VANILLA }?.let { LoaderSpec(it, index.loaderVersion!!) },
+                        launchVersionId = launchId.takeIf { it != index.minecraftVersion }, memoryMb = 2048)
+                    api.profiles.upsert(profile)
+                    status = "Downloading modpack files and overrides…"
+                    val result = withContext(Dispatchers.IO) { ModpackInstaller(api.downloads).installFiles(packPath, profile.gameDir(api.dirs)) }
+                    append("Modpack installed: ${result.downloaded} files, ${result.overrides} overrides.")
+                    status = "Modpack ${index.name} installed. Select it in Instances."
+                } catch (e: Exception) {
+                    status = "Modpack import failed: ${e.message ?: e.javaClass.simpleName}"
+                    append(status)
+                } finally {
+                    busy = false
+                }
+            }
+        })
         Surface(color = Panel, modifier = Modifier.fillMaxWidth()) {
             Text(status, color = Color.White, modifier = Modifier.padding(14.dp))
         }
